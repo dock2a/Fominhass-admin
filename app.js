@@ -87,7 +87,7 @@ const pedidosPeriodo = () => {
     .filter((o) => millis(o.createdAt) >= ini && (!S.lojaSel || o.restaurantId === S.lojaSel))
     .sort((a, b) => millis(b.createdAt) - millis(a.createdAt));
 };
-const pctDe = (o) => o.comissaoPct ?? ((restPor(o.restaurantId) || {}).exclusivo ? 8 : 9);
+const pctDe = (o) => o.comissaoPct ?? 12;
 
 function ganhos(lista) {
   const por = {};
@@ -145,8 +145,6 @@ function tabLojas() {
     return `<div class="card ${st === "pendente" ? "new" : ""}">
       <div class="row"><div class="col"><b>${esc(r.nome || "Sem nome")}</b><span>${esc(r.telefone || "sem telefone")} · ${pedidos} pedido(s)</span><span>Cadastro: ${dataHora(millis(r.createdAt))}</span></div>
       <span class="pill ${st === "ativo" ? "ok" : st === "pendente" ? "warn" : ""}">${st === "ativo" ? "Ativa" : st === "pendente" ? "Pendente" : "Suspensa"}</span></div>
-      <div class="row" style="margin-top:10px"><div class="col"><b style="font-size:13px">Exclusividade</b><span>${r.exclusivo ? "Comissão de 8%" : "Comissão de 9%"}</span></div>
-        <button class="toggle ${r.exclusivo ? "on" : ""}" data-act="excl" data-id="${r.id}" aria-label="Exclusividade"></button></div>
       <div class="acts">
         ${st !== "ativo" ? `<button class="btn coral sm" data-act="status" data-id="${r.id}" data-v="ativo">${st === "suspenso" ? "Reativar" : "Aprovar"}</button>` : ""}
         ${st !== "suspenso" ? `<button class="btn line sm" data-act="status" data-id="${r.id}" data-v="suspenso">${st === "pendente" ? "Recusar" : "Suspender"}</button>` : ""}
@@ -253,10 +251,6 @@ app.addEventListener("click", async (e) => {
     const msg = v === "ativo" ? `Aprovar a loja ${r.nome}?` : `${r.status === "pendente" ? "Recusar" : "Suspender"} a loja ${r.nome}? Ela some do app dos clientes.`;
     if (!confirm(msg)) return;
     try { await updateDoc(doc(db, "restaurants", id), { status: v }); toast(v === "ativo" ? "Loja ativa." : "Loja suspensa."); }
-    catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
-  } else if (a === "excl") {
-    const r = restPor(id); if (!r) return;
-    try { await updateDoc(doc(db, "restaurants", id), { exclusivo: !r.exclusivo }); }
     catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
   }
 });
