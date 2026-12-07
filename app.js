@@ -4,7 +4,7 @@ import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, getDoc, updateDoc, collection, query, onSnapshot,
+  getFirestore, doc, getDoc, setDoc, updateDoc, writeBatch, serverTimestamp, collection, query, onSnapshot,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -33,16 +33,18 @@ const ICON = {
   pedidos: `<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>`,
   ganhos: `<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`,
   clientes: `<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`,
+  pix: `<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v.01M18 15v.01"/></svg>`,
 };
 const STATUS = {
   novo: ["Novo", "coral"], preparo: ["Em preparo", "warn"], pronto: ["Pronto", "ok"],
   saiu: ["Saiu para entrega", "navy"], entregue: ["Entregue", "ok"], recusado: ["Recusado", ""],
+  "aguardando-pix": ["Aguardando Pix", "warn"],
 };
 
 // ---------- estado ----------
 const S = {
   loading: true, user: null, admin: false, erro: "",
-  tab: "lojas", fLoja: "pendente", periodo: "7", lojaSel: "",
+  tab: "lojas", pix: null, fLoja: "pendente", periodo: "7", lojaSel: "",
   rests: [], orders: [], users: [], unsubs: [], busy: false,
 };
 
@@ -60,6 +62,7 @@ function escuta() {
     render();
   }, (e) => { console.error(nome, e); S.erro = "Sem permissão para ler os dados. Confira se as regras novas foram publicadas."; render(); });
   S.unsubs = [um("restaurants", "rests"), um("orders", "orders"), um("users", "users")];
+  getDoc(doc(db, "config", "pix")).then((g) => { S.pix = g.exists() ? g.data() : {}; render(); }).catch(() => { S.pix = {}; });
 }
 function limpa() { S.unsubs.forEach((u) => u()); S.unsubs = []; }
 
@@ -88,6 +91,12 @@ const pedidosPeriodo = () => {
     .sort((a, b) => millis(b.createdAt) - millis(a.createdAt));
 };
 const pctDe = (o) => o.comissaoPct ?? 12;
+// quanto o Fominhass repassa à loja num pedido pago por Pix
+const repasseDe = (o) => {
+  const itens = Number(o.subtotal) || 0;
+  return Math.round((itens - Math.round(itens * pctDe(o)) / 100 + (Number(o.taxaEntrega) || 0) - (o.cupom ? Number(o.cupom.loja) || 0 : 0)) * 100) / 100;
+};
+const ehPix = (o) => o.pagamento === "Pix Fominhass";
 
 function ganhos(lista) {
   const por = {};
@@ -201,14 +210,48 @@ function tabClientes() {
     <div class="col" style="text-align:right"><b>${cont[u.id] || 0}</b><span>pedido(s)</span><span>${u.cpfHash ? "CPF ✓" : "sem CPF"}</span></div></div></div>`).join("") : `<div class="empty">Nenhum cliente ainda.</div>`}`;
 }
 
+function tabPix() {
+  const c = S.pix || {};
+  const aguard = S.orders.filter((o) => o.status === "aguardando-pix").sort((a, b) => millis(a.createdAt) - millis(b.createdAt));
+  const devolver = S.orders.filter((o) => ehPix(o) && o.pixConfirmadoEm && o.status === "recusado" && !o.pixDevolvidoEm);
+  const pend = S.orders.filter((o) => ehPix(o) && o.pixConfirmadoEm && o.status === "entregue" && !o.repasseEm);
+  const por = {};
+  pend.forEach((o) => { (por[o.restaurantId] ||= []).push(o); });
+  const total = pend.reduce((t, o) => t + repasseDe(o), 0);
+  return `<div class="title">Pix</div>
+  <p class="sub" style="margin-top:6px;line-height:1.45">O cliente paga o Pix na sua conta. Você confere no extrato do banco, confirma aqui, e a loja recebe o pedido. Depois da entrega, você repassa para a loja.</p>
+  <div class="card"><b>Chave Pix do Fominhass</b>
+    <form id="f-pix">
+      <label>Chave Pix (CPF, e-mail, telefone ou aleatória)</label><input class="inp" name="chave" maxlength="80" value="${esc(c.chave)}">
+      <label>Nome que aparece no Pix (até 25 letras)</label><input class="inp" name="nome" maxlength="25" value="${esc(c.nome)}" placeholder="Ex.: Osiel C de Araujo">
+      <label>Cidade (até 15 letras)</label><input class="inp" name="cidade" maxlength="15" value="${esc(c.cidade)}" placeholder="Ex.: Canoinhas">
+      <label>WhatsApp para o cliente avisar o pagamento (opcional)</label><input class="inp" name="whatsapp" maxlength="20" inputmode="tel" value="${esc(c.whatsapp)}" placeholder="DDD + número">
+      <label style="display:flex;align-items:center;gap:10px;margin-top:16px"><input type="checkbox" name="ativo" value="1" ${c.ativo ? "checked" : ""} style="width:20px;height:20px"> Pix pelo app ligado (clientes veem a opção)</label>
+      <button class="btn coral block" style="margin-top:14px" type="submit">Salvar</button>
+    </form></div>
+  <div class="cat">Pagamentos para conferir (${aguard.length})</div>
+  ${aguard.length ? aguard.map((o) => `<div class="card new"><div class="row"><div class="col"><b>${money(o.total)}</b><span>${esc(o.clienteNome || "Cliente")} · ${esc(o.clienteTelefone || "")}</span><span>${esc(nomeLoja(o.restaurantId))} · #${esc(o.id.slice(-5).toUpperCase())} · ${dataHora(millis(o.createdAt))}</span></div></div>
+    <div class="acts"><button class="btn line sm" data-act="pix-cancel" data-id="${o.id}">Não recebi / cancelar</button><button class="btn coral sm" data-act="pix-ok" data-id="${o.id}">Recebi o Pix</button></div></div>`).join("") : `<div class="empty">Nenhum pagamento esperando.</div>`}
+  ${devolver.length ? `<div class="cat">Devolver Pix ao cliente (${devolver.length})</div>${devolver.map((o) => `<div class="card sand"><div class="row"><div class="col"><b>${money(o.total)}</b><span>${esc(o.clienteNome || "Cliente")} · ${esc(o.clienteTelefone || "")}</span><span>A loja ${esc(nomeLoja(o.restaurantId))} recusou o pedido #${esc(o.id.slice(-5).toUpperCase())}</span></div></div>
+    <div class="acts"><button class="btn coral sm" data-act="pix-devolvido" data-id="${o.id}">Já devolvi</button></div></div>`).join("")}` : ""}
+  <div class="cat">Repasses às lojas · ${money(total)}</div>
+  ${Object.keys(por).length ? Object.entries(por).map(([rid, l]) => {
+    const r = restPor(rid) || {};
+    return `<div class="card"><div class="row"><div class="col"><b>${esc(nomeLoja(rid))}</b><span>${l.length} pedido(s) entregue(s)</span><span>Chave Pix da loja: <b>${esc(r.chavePix || "não cadastrada")}</b></span></div><b style="font-size:18px">${money(l.reduce((t, o) => t + repasseDe(o), 0))}</b></div>
+      <div class="acts"><button class="btn coral sm" data-act="repasse-ok" data-id="${rid}">Já fiz o repasse</button></div></div>`;
+  }).join("") : `<div class="empty">Nenhum repasse pendente.</div>`}`;
+}
+
 function viewPainel() {
   const pend = S.rests.filter((r) => (r.status || "pendente") === "pendente").length;
-  const abas = [["lojas", "Lojas"], ["pedidos", "Pedidos"], ["ganhos", "Ganhos"], ["clientes", "Clientes"]];
-  const corpo = { lojas: tabLojas, pedidos: tabPedidos, ganhos: tabGanhos, clientes: tabClientes }[S.tab]();
+  const nAg = S.orders.filter((o) => o.status === "aguardando-pix").length;
+  const abas = [["lojas", "Lojas"], ["pedidos", "Pedidos"], ["pix", "Pix"], ["ganhos", "Ganhos"], ["clientes", "Clientes"]];
+  if (S.tab === "pix" && document.activeElement && document.activeElement.closest && document.activeElement.closest("#f-pix")) return;
+  const corpo = { lojas: tabLojas, pedidos: tabPedidos, pix: tabPix, ganhos: tabGanhos, clientes: tabClientes }[S.tab]();
   const y = window.scrollY;
   app.innerHTML = `<div class="hdr">${LOGO}<div class="grow"><small>Painel do dono</small><b>Fominhass Admin</b></div><button class="pill" data-act="sair">Sair</button></div>
   <div class="page">${S.erro ? `<div class="err">${esc(S.erro)}</div>` : ""}${corpo}</div>
-  <div class="nav">${abas.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-act="tab" data-v="${k}">${ICON[k]}${t}${k === "lojas" && pend ? `<span class="badge">${pend}</span>` : ""}</button>`).join("")}</div>`;
+  <div class="nav">${abas.map(([k, t]) => `<button class="${S.tab === k ? "on" : ""}" data-act="tab" data-v="${k}">${ICON[k]}${t}${k === "lojas" && pend ? `<span class="badge">${pend}</span>` : ""}${k === "pix" && nAg ? `<span class="badge">${nAg}</span>` : ""}</button>`).join("")}</div>`;
   window.scrollTo(0, y);
 }
 
@@ -222,6 +265,14 @@ function render() {
 // ---------- ações ----------
 app.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (e.target.id === "f-pix") {
+    const d = Object.fromEntries(new FormData(e.target));
+    const novo = { chave: (d.chave || "").trim(), nome: (d.nome || "").trim(), cidade: (d.cidade || "").trim(), whatsapp: (d.whatsapp || "").trim(), ativo: d.ativo === "1" };
+    if (novo.ativo && !novo.chave) return toast("Digite a chave Pix antes de ligar.");
+    try { await setDoc(doc(db, "config", "pix"), novo, { merge: true }); S.pix = { ...(S.pix || {}), ...novo }; toast("Pix salvo."); document.activeElement && document.activeElement.blur(); render(); }
+    catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
+    return;
+  }
   if (e.target.id !== "f-login") return;
   const d = Object.fromEntries(new FormData(e.target));
   S.busy = true; S.erro = ""; render();
@@ -246,6 +297,24 @@ app.addEventListener("click", async (e) => {
     const em = document.querySelector("[name=email]");
     if (!em || !em.value.trim()) { S.erro = "Digite seu e-mail acima e toque em Esqueci a senha."; return render(); }
     try { await sendPasswordResetEmail(auth, em.value.trim()); toast("Enviamos um e-mail para trocar a senha."); } catch (er) { toast("Não consegui enviar. Confira o e-mail."); }
+  } else if (a === "pix-ok") {
+    const o = S.orders.find((x) => x.id === id); if (!o) return;
+    if (!confirm(`Você viu ${money(o.total)} de ${o.clienteNome || "cliente"} no extrato? A loja vai receber o pedido agora.`)) return;
+    try { await updateDoc(doc(db, "orders", id), { status: "novo", pixConfirmadoEm: serverTimestamp(), updatedAt: serverTimestamp() }); toast("Pagamento confirmado. A loja já recebeu."); }
+    catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
+  } else if (a === "pix-cancel") {
+    if (!confirm("Cancelar este pedido? Use só se o Pix não chegou.")) return;
+    try { await updateDoc(doc(db, "orders", id), { status: "recusado", pixNaoRecebido: true, updatedAt: serverTimestamp() }); toast("Pedido cancelado."); }
+    catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
+  } else if (a === "pix-devolvido") {
+    try { await updateDoc(doc(db, "orders", id), { pixDevolvidoEm: serverTimestamp() }); toast("Devolução registrada."); }
+    catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
+  } else if (a === "repasse-ok") {
+    const l = S.orders.filter((o) => o.restaurantId === id && ehPix(o) && o.pixConfirmadoEm && o.status === "entregue" && !o.repasseEm);
+    if (!l.length) return;
+    if (!confirm(`Confirma que você já enviou ${money(l.reduce((t, o) => t + repasseDe(o), 0))} para ${nomeLoja(id)}?`)) return;
+    try { const lote = writeBatch(db); l.slice(0, 400).forEach((o) => lote.update(doc(db, "orders", o.id), { repasseEm: serverTimestamp() })); await lote.commit(); toast("Repasse registrado."); }
+    catch (er) { console.error(er); toast("Não consegui salvar. Confira as regras."); }
   } else if (a === "status") {
     const r = restPor(id); if (!r) return;
     const msg = v === "ativo" ? `Aprovar a loja ${r.nome}?` : `${r.status === "pendente" ? "Recusar" : "Suspender"} a loja ${r.nome}? Ela some do app dos clientes.`;
