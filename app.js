@@ -247,7 +247,9 @@ function viewPainel() {
   const nAg = S.orders.filter((o) => o.status === "aguardando-pix").length;
   const abas = [["lojas", "Lojas"], ["pedidos", "Pedidos"], ["pix", "Pix"], ["ganhos", "Ganhos"], ["clientes", "Clientes"]];
   if (S.tab === "pix" && document.activeElement && document.activeElement.closest && document.activeElement.closest("#f-pix")) return;
-  const corpo = { lojas: tabLojas, pedidos: tabPedidos, pix: tabPix, ganhos: tabGanhos, clientes: tabClientes }[S.tab]();
+  let corpo;
+  try { corpo = { lojas: tabLojas, pedidos: tabPedidos, pix: tabPix, ganhos: tabGanhos, clientes: tabClientes }[S.tab](); }
+  catch (er) { console.error(er); corpo = `<div class="err" style="margin-top:14px">Erro nesta aba: ${esc(er && er.message ? er.message : er)}</div>`; }
   const y = window.scrollY;
   app.innerHTML = `<div class="hdr">${LOGO}<div class="grow"><small>Painel do dono</small><b>Fominhass Admin</b></div><button class="pill" data-act="sair">Sair</button></div>
   <div class="page">${S.erro ? `<div class="err">${esc(S.erro)}</div>` : ""}${corpo}</div>
