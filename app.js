@@ -16,7 +16,7 @@ const firebaseConfig = {
   appId: "1:928887468524:web:de48c7983c93a27d78d0c9",
 };
 
-const fb = initializeApp(firebaseConfig);
+const fb = initializeApp(firebaseConfig, "fominhass-admin"); // nome próprio = sessão de login separada dos outros apps
 const auth = getAuth(fb);
 const db = getFirestore(fb);
 
