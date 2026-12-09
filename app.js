@@ -94,7 +94,7 @@ const pctDe = (o) => o.comissaoPct ?? 12;
 // quanto o Fominhass repassa à loja num pedido pago por Pix
 const repasseDe = (o) => {
   const itens = Number(o.subtotal) || 0;
-  return Math.round((itens - Math.round(itens * pctDe(o)) / 100 + (Number(o.taxaEntrega) || 0) - (o.cupom ? Number(o.cupom.loja) || 0 : 0)) * 100) / 100;
+  return Math.round((itens - Math.round(itens * pctDe(o)) / 100 + (Number(o.taxaEntrega) || 0) - (o.cupom ? Number(o.cupom.loja) || 0 : 0) - (o.retorno ? Number(o.retorno.loja) || 0 : 0)) * 100) / 100;
 };
 const ehPix = (o) => o.pagamento === "Pix Fominhass";
 
@@ -169,7 +169,7 @@ function tabPedidos() {
     const [t, cor] = STATUS[o.status] || [o.status, ""];
     return `<div class="card"><div class="row"><div class="col"><b>${esc(nomeLoja(o.restaurantId))}</b><span>${esc(o.clienteNome || "Cliente")} · ${dataHora(millis(o.createdAt))}</span></div><span class="pill ${cor}">${t}</span></div>
       <div class="itens">${(o.itens || []).map((i) => `${i.qtd}× ${esc(i.nome)}`).join(", ")}</div>
-      <div class="row" style="margin-top:6px"><span class="sub" style="margin:0">${o.cupom ? "🎟 cupom de boas-vindas" : ""}</span><b>${money(o.total)}</b></div></div>`;
+      <div class="row" style="margin-top:6px"><span class="sub" style="margin:0">${o.cupom ? "🎟 cupom de boas-vindas" : o.retorno ? "🎁 cupom da loja" : ""}</span><b>${money(o.total)}</b></div></div>`;
   }).join("") : `<div class="empty">Nenhum pedido neste período.</div>`}`;
 }
 
